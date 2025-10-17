@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Scrapbook</title>
+  <style>
+    body {
+      font-family: 'Georgia', serif;
+      background: #fdfaf6;
+      margin: 0;
+      padding: 20px;
+      color: #333;
+    }
+
+    h1 {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    #controls {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    label[for="photoInput"] {
+      background: #d4a373;
+      color: white;
+      padding: 10px 20px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    #gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 20px;
+    }
+
+    .photo-card {
+      background: #fff8f0;
+      border: 1px solid #e2c9a6;
+      border-radius: 10px;
+      box-shadow: 2px 3px 6px rgba(0, 0, 0, 0.1);
+      padding: 10px;
+      text-align: center;
+      position: relative;
+    }
+
+    .photo-card img {
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+    }
+
+    .caption {
+      margin-top: 10px;
+      font-style: italic;
+      color: #555;
+    }
+
+    .caption input {
+      width: 90%;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      padding: 5px;
+      font-style: italic;
+      text-align: center;
+    }
+
+    .remove-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: #c65d5d;
+      border: none;
+      color: white;
+      border-radius: 50%;
+      width: 25px;
+      height: 25px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    .remove-btn:hover {
+      background: #a94444;
+    }
+
+    #clearAll {
+      margin-top: 20px;
+      display: block;
+      text-align: center;
+      color: #555;
+      cursor: pointer;
+      font-size: 0.9em;
+      text-decoration: underline;
+    }
+
+    #clearAll:hover {
+      color: #a94444;
+    }
+  </style>
+</head>
+<body>
+  <h1>My Scrapbook</h1>
+  <div id="controls">
+    <label for="photoInput">📸 Add Photos</label>
+    <input type="file" id="photoInput" multiple accept="image/*">
+  </div>
+
+  <div id="gallery"></div>
+
+  <div id="clearAll">Clear scrapbook</div>
+
+  <script>
+    const photoInput = document.getElementById('photoInput');
+    const gallery = document.getElementById('gallery');
+    const clearAllBtn = document.getElementById('clearAll');
+
+    // === IndexedDB Setup ===
+    let db;
+    const request = indexedDB.open('ScrapbookDB', 1);
+
+    request.onupgradeneeded = function (e) {
+      db = e.target.result;
+      const store = db.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+      store.createIndex('date', 'date', { unique: false });
+    };
+
+    request.onsuccess = function (e) {
+      db = e.target.result;
+      renderGallery();
+    };
+
+    request.onerror = function (e) {
+      console.error('IndexedDB error:', e.target.errorCode);
+    };
+
+    function addPhoto(photoData, caption = '') {
+      const transaction = db.transaction(['photos'], 'readwrite');
+      const store = transaction.objectStore('photos');
+      const photo = { src: photoData, caption, date: new Date().toISOString() };
+      store.add(photo);
+      transaction.oncomplete = renderGallery;
+    }
+
+    function getAllPhotos() {
+      return new Promise((resolve) => {
+        const transaction = db.transaction(['photos'], 'readonly');
+        const store = transaction.objectStore('photos');
+        const request = store.getAll();
+        request.onsuccess = () => {
+          const sorted = request.result.sort((a, b) => new Date(a.date) - new Date(b.date)); // oldest → newest
+          resolve(sorted);
+        };
+      });
+    }
+
+    function updateCaption(id, newCaption) {
+      const transaction = db.transaction(['photos'], 'readwrite');
+      const store = transaction.objectStore('photos');
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const data = getReq.result;
+        data.caption = newCaption;
+        store.put(data);
+      };
+    }
+
+    function deletePhoto(id) {
+      const transaction = db.transaction(['photos'], 'readwrite');
+      const store = transaction.objectStore('photos');
+      store.delete(id);
+      transaction.oncomplete = renderGallery;
+    }
+
+    function clearAll() {
+      const transaction = db.transaction(['photos'], 'readwrite');
+      const store = transaction.objectStore('photos');
+      store.clear();
+      transaction.oncomplete = renderGallery;
+    }
+
+    async function renderGallery() {
+      const photos = await getAllPhotos();
+      gallery.innerHTML = '';
+      photos.forEach(photo => {
+        const photoCard = document.createElement('div');
+        photoCard.classList.add('photo-card');
+
+        const img = document.createElement('img');
+        img.src = photo.src;
+
+        const captionInput = document.createElement('input');
+        captionInput.placeholder = 'Add a caption...';
+        captionInput.value = photo.caption || '';
+        captionInput.classList.add('caption-input');
+
+        const caption = document.createElement('div');
+        caption.classList.add('caption');
+        caption.textContent = photo.caption || '';
+        caption.style.display = photo.caption ? 'block' : 'none';
+
+        captionInput.addEventListener('change', () => {
+          caption.textContent = captionInput.value;
+          captionInput.style.display = 'none';
+          caption.style.display = 'block';
+          updateCaption(photo.id, captionInput.value);
+        });
+
+        caption.addEventListener('click', () => {
+          caption.style.display = 'none';
+          captionInput.style.display = 'block';
+          captionInput.focus();
+        });
+
+        const removeBtn = document.createElement('button');
+        removeBtn.textContent = '×';
+        removeBtn.classList.add('remove-btn');
+        removeBtn.addEventListener('click', () => deletePhoto(photo.id));
+
+        photoCard.appendChild(removeBtn);
+        photoCard.appendChild(img);
+        photoCard.appendChild(captionInput);
+        photoCard.appendChild(caption);
+        gallery.appendChild(photoCard);
+      });
+    }
+
+    // === Event Listeners ===
+    photoInput.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files);
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = event => addPhoto(event.target.result);
+        reader.readAsDataURL(file);
+      });
+      photoInput.value = ''; // reset input
+    });
+
+    clearAllBtn.addEventListener('click', () => {
+      if (confirm('Clear all photos?')) clearAll();
+    });
+  </script>
+</body>
+</html>
